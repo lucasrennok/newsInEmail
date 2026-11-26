@@ -1,85 +1,133 @@
-const generateHtml = require("./generateHtml/generateHtml");
+"use strict";
+
+require("dotenv").config();
+const axios = require("axios");
 const nodemailer = require("nodemailer");
 const schedule = require("node-schedule");
 
-const axios = require("axios");
-require("dotenv").config();
+const generateHtml = require("./generateHtml/generateHtml");
+const { wrapEmail } = generateHtml;
 
-// Function to send the email
-const sendMail = (htmlEmail) => {
-	const transporter = nodemailer.createTransport({
-		host: "smtp.gmail.com", // We also used gmail smtp
-		port: 587, // TLS
-		secure: false,
-		auth: {
-			user: process.env.EMAIL_USER,
-			pass: process.env.EMAIL_PASS,
-		},
-		tls: { rejectUnauthorized: false },
-	});
+// --------------------------------------------------------------------------
+// Configuração (tudo via variáveis de ambiente — veja .env.example)
+// --------------------------------------------------------------------------
+const {
+  API_KEY, // NewsAPI (https://newsapi.org)
+  API_KEY_NYT, // New York Times API
+  EMAIL_USER,
+  EMAIL_PASS,
+  TO_EMAIL,
+  SEND_HOUR = "8",
+  SEND_MINUTE = "0",
+  ARTICLES_PER_SOURCE = "5",
+} = process.env;
 
-	const mailOptions = {
-		from: process.env.EMAIL_USER,
-		to: process.env.TO_EMAIL,
-		subject: `🆕 Notícias Diárias ${new Date().toLocaleDateString()} | NO-REPLY`,
-		html: htmlEmail,
-	};
+const LIMIT = Number(ARTICLES_PER_SOURCE) || 5;
 
-	transporter.sendMail(mailOptions, function (error, info) {
-		if (error) {
-			console.error(error);
-		} else {
-			console.info("Sent | response: " + info.response);
-		}
-	});
-};
+// --------------------------------------------------------------------------
+// Coleta de notícias (cada fonte isolada: se uma falhar, as outras seguem)
+// --------------------------------------------------------------------------
+async function fetchNewsApi(country) {
+  if (!API_KEY) return [];
+  const url = `https://newsapi.org/v2/top-headlines?country=${country}&pageSize=${LIMIT}&apiKey=${API_KEY}`;
+  const { data } = await axios.get(url);
+  return data.articles || [];
+}
 
-// This job runs at 9:00AM
-const job = schedule.scheduleJob(
-	{ hour: process.env.SEND_HOUR, minute: process.env.SEND_MINUTE },
-	() => {
-		let htmlEmailData = "";
-		const today = new Date().toISOString().split("T")[0];
-		const limitSetToSources = 5;
-		const timeoutInSecs = 10;
+async function fetchNyt() {
+  if (!API_KEY_NYT) return [];
+  const url = `https://api.nytimes.com/svc/topstories/v2/home.json?api-key=${API_KEY_NYT}`;
+  const { data } = await axios.get(url);
+  // Normaliza para o formato usado pelo template.
+  return (data.results || []).slice(0, LIMIT).map((r) => ({
+    title: r.title,
+    url: r.url,
+    description: r.abstract,
+    image: (r.multimedia && r.multimedia[0] && r.multimedia[0].url) || "",
+    source: { name: "The New York Times" },
+  }));
+}
 
-		const baseUrl = `https://newsapi.org/v2/top-headlines?country=br&from=${today}&apiKey=`;
-		const baseUrlUs = `https://newsapi.org/v2/top-headlines?country=us&from=${today}&apiKey=`;
-		const newYorkTimesBaseUrl = `https://api.nytimes.com/svc/news/v3/content/nyt/all.json?api-key=`;
+async function collectArticles() {
+  const results = await Promise.allSettled([
+    fetchNewsApi("br"),
+    fetchNewsApi("us"),
+    fetchNyt(),
+  ]);
 
-		axios
-			.get(newYorkTimesBaseUrl + process.env.API_KEY_NYT)
-			.then((response) => {
-				if (response.data.results) {
-					htmlEmailData += generateHtml(
-						response.data.results,
-						limitSetToSources
-					);
-				}
-			});
+  const articles = [];
+  for (const r of results) {
+    if (r.status === "fulfilled") {
+      articles.push(...r.value);
+    } else {
+      console.error("Falha ao buscar uma fonte de notícias:", r.reason?.message);
+    }
+  }
+  return articles;
+}
 
-		axios.get(baseUrlUs + process.env.API_KEY).then((response) => {
-			if (response.data.articles) {
-				htmlEmailData += generateHtml(
-					response.data.articles,
-					limitSetToSources
-				);
-			}
-		});
+// --------------------------------------------------------------------------
+// Envio
+// --------------------------------------------------------------------------
+function createTransporter() {
+  return nodemailer.createTransport({
+    host: "smtp.gmail.com",
+    port: 587,
+    secure: false,
+    auth: { user: EMAIL_USER, pass: EMAIL_PASS },
+  });
+}
 
-		axios.get(baseUrl + process.env.API_KEY).then((response) => {
-			if (response.data.articles) {
-				htmlEmailData += generateHtml(
-					response.data.articles,
-					limitSetToSources
-				);
-			}
-		});
+async function sendDigest() {
+  const articles = await collectArticles();
+  const cards = generateHtml(articles);
+  const html = wrapEmail(cards, {
+    subject: "Notícias Diárias",
+    date: new Date().toLocaleDateString("pt-BR"),
+  });
 
-		setTimeout(() => {
-			sendMail(htmlEmailData);
-		}, timeoutInSecs * 1000);
-	}
-);
+  const transporter = createTransporter();
+  const info = await transporter.sendMail({
+    from: `"Notícias Diárias" <${EMAIL_USER}>`,
+    to: TO_EMAIL,
+    subject: `🗞️ Notícias de ${new Date().toLocaleDateString("pt-BR")}`,
+    html,
+  });
 
-job.schedule();
+  console.log(`Email enviado (${articles.length} notícias): ${info.messageId}`);
+  return info;
+}
+
+// --------------------------------------------------------------------------
+// Agendamento (roda todo dia no horário configurado) ou envio imediato.
+//   node index.js        -> agenda o envio diário
+//   node index.js --now  -> envia agora (útil para testar)
+// --------------------------------------------------------------------------
+function main() {
+  if (process.argv.includes("--now")) {
+    sendDigest().catch((err) => {
+      console.error("Erro ao enviar:", err.message);
+      process.exitCode = 1;
+    });
+    return;
+  }
+
+  const rule = new schedule.RecurrenceRule();
+  rule.hour = Number(SEND_HOUR);
+  rule.minute = Number(SEND_MINUTE);
+  rule.tz = "America/Sao_Paulo";
+
+  schedule.scheduleJob(rule, () => {
+    sendDigest().catch((err) => console.error("Erro no envio agendado:", err.message));
+  });
+
+  console.log(
+    `Agendado: envio diário às ${SEND_HOUR}:${String(SEND_MINUTE).padStart(2, "0")} (America/Sao_Paulo).`
+  );
+}
+
+if (require.main === module) {
+  main();
+}
+
+module.exports = { collectArticles, sendDigest };

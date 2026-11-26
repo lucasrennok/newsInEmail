@@ -1,19 +1,24 @@
 {
-	"name": "news",
-	"version": "1.0.0",
-	"description": "",
-	"main": "index.js",
-	"scripts": {
-		"start": "node index.js",
-		"test": "echo \"Error: no test specified\" && exit 1"
-	},
-	"author": "",
-	"license": "ISC",
-	"dependencies": {
-		"axios": "^1.2.6",
-		"dotenv": "^16.0.3",
-		"handlebars": "^4.7.7",
-		"node-schedule": "^2.1.1",
-		"nodemailer": "^6.9.1"
-	}
+  "name": "news-in-email",
+  "version": "2.0.0",
+  "description": "Busca notícias de várias fontes e envia um resumo diário por email, no horário configurado.",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "send": "node index.js --now",
+    "preview": "node scripts/preview.js"
+  },
+  "keywords": ["news", "email", "newsletter", "nodemailer", "schedule"],
+  "author": "lucasrennok",
+  "license": "ISC",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "axios": "^1.7.9",
+    "dotenv": "^16.4.7",
+    "handlebars": "^4.7.8",
+    "node-schedule": "^2.1.1",
+    "nodemailer": "^6.9.16"
+  }
 }
