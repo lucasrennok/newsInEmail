@@ -11,7 +11,7 @@ isolada: se uma falhar ou não tiver chave, as outras continuam normalmente.
 
 ## :package: Instalação
 
-Requer **Node.js 18+**.
+Requer **Node.js 20+**.
 
 ```sh
 npm install
