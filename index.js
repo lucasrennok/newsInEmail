@@ -3,7 +3,7 @@
 require("dotenv").config();
 const axios = require("axios");
 const nodemailer = require("nodemailer");
-const schedule = require("node-schedule");
+const cron = require("node-cron");
 
 const generateHtml = require("./generateHtml/generateHtml");
 const { wrapEmail } = generateHtml;
@@ -112,14 +112,21 @@ function main() {
     return;
   }
 
-  const rule = new schedule.RecurrenceRule();
-  rule.hour = Number(SEND_HOUR);
-  rule.minute = Number(SEND_MINUTE);
-  rule.tz = "America/Sao_Paulo";
+  const hora = Number(SEND_HOUR);
+  const minuto = Number(SEND_MINUTE);
+  if (!Number.isInteger(hora) || hora < 0 || hora > 23 || !Number.isInteger(minuto) || minuto < 0 || minuto > 59) {
+    console.error("SEND_HOUR deve ser 0-23 e SEND_MINUTE 0-59.");
+    process.exitCode = 1;
+    return;
+  }
 
-  schedule.scheduleJob(rule, () => {
-    sendDigest().catch((err) => console.error("Erro no envio agendado:", err.message));
-  });
+  cron.schedule(
+    `${minuto} ${hora} * * *`,
+    () => {
+      sendDigest().catch((err) => console.error("Erro no envio agendado:", err.message));
+    },
+    { timezone: "America/Sao_Paulo" }
+  );
 
   console.log(
     `Agendado: envio diário às ${SEND_HOUR}:${String(SEND_MINUTE).padStart(2, "0")} (America/Sao_Paulo).`
